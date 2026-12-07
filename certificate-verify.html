@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0b3d75"><title>التحقق من الشهادة | المهني</title>
+<style>body{margin:0;background:#f3f6fa;color:#203047;font-family:Tahoma,Arial,sans-serif;line-height:1.9}.card{max-width:620px;margin:8vh auto;padding:28px;background:white;border-radius:18px;box-shadow:0 12px 36px #0b3d7518;border:1px solid #e1e7ef}h1{color:#0b3d75}.gold{color:#a7791c}.muted{color:#64748b}.status{padding:14px;background:#eef5ff;border-radius:10px;white-space:pre-wrap}</style>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-functions-compat.js"></script></head>
+<body><main class="card"><div class="gold">منصة المهني التعليمية</div><h1>التحقق من الشهادة</h1><p class="muted">هذه الصفحة تتحقق من رقم الشهادة المسجل لدى منصة المهني.</p><div class="status" id="result">جاري التحقق...</div></main>
+<script>
+const firebaseConfig={apiKey:"AIzaSyCB_kJ1LC07rJSNbVcedf8EoImX8Oer_KI",authDomain:"al-mihani.firebaseapp.com",databaseURL:"https://al-mihani-default-rtdb.europe-west1.firebasedatabase.app",projectId:"al-mihani",storageBucket:"al-mihani.firebasestorage.app",messagingSenderId:"414585999462",appId:"1:414585999462:web:7c6a402bfc68ca76865da7"};
+firebase.initializeApp(firebaseConfig);
+(async()=>{const id=new URLSearchParams(location.search).get('id'),box=document.getElementById('result');if(!id){box.textContent='لم يتم تحديد رقم الشهادة.';return}try{const r=await firebase.app().functions('europe-west1').httpsCallable('verifyCertificate')({certId:id});const v=r.data;if(!v.valid){box.textContent='هذه الشهادة غير موجودة أو غير صالحة.';return}box.textContent='✓ شهادة صحيحة ومعتمدة من منصة المهني\\nالطالب: '+v.studentName+'\\nالدورة: '+v.courseName+'\\nتاريخ الإصدار: '+new Date(v.issuedAt).toLocaleDateString('ar-IQ')+'\\nرقم الشهادة: '+id}catch(e){box.textContent='تعذر التحقق حالياً: '+e.message}})();
+</script></body></html>
