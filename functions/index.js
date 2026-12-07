@@ -1,5 +1,7 @@
 'use strict';
 const {onCall,HttpsError}=require('firebase-functions/v2/https');
+const {onValueCreated}=require('firebase-functions/v2/database');
+const logger=require('firebase-functions/logger');
 const {onSchedule}=require('firebase-functions/v2/scheduler');
 const nodemailer=require('nodemailer');
 const {defineSecret}=require('firebase-functions/params');
@@ -18,7 +20,37 @@ exports.adminVipOverview=onCall({region:REGION},async req=>{const uid=await user
 exports.expireVipSubscriptions=onSchedule({region:REGION,schedule:'every 60 minutes',timeZone:'Asia/Baghdad'},async()=>{const s=await db.ref('vipSubscriptions').get(),u={},now=Date.now();s.forEach(x=>{const v=x.val();if(v?.status==='active'&&v.expiresAt<=now){u['vipSubscriptions/'+x.key+'/status']='expired';u['students/'+x.key+'/vip/status']='expired'}});if(Object.keys(u).length)await db.ref().update(u)});
 exports.adminSetCourseCompletion=onCall({region:REGION},async req=>{const uid=await user(req);await isAdmin(uid);const sid=clean(req.data?.studentUid,128),id=clean(req.data?.courseId,100),name=clean(req.data?.courseName,160);if(!sid||!id||!name)throw new HttpsError('invalid-argument','بيانات الدورة مطلوبة');await db.ref('courseCompletions/'+sid+'/'+id).set({completed:true,courseName:name,completedAt:Date.now(),markedBy:uid});return {ok:true}});
 function pdf(name,course,specialty,id,qr,logo){return new Promise((resolve,reject)=>{const d=new PDFDocument({size:'A4',layout:'landscape',margin:35}),chunks=[];d.on('data',x=>chunks.push(x));d.on('end',()=>resolve(Buffer.concat(chunks)));d.on('error',reject);const font=path.join(__dirname,'node_modules','@fontsource','noto-naskh-arabic','files','noto-naskh-arabic-arabic-400-normal.woff2');if(fs.existsSync(font))d.font(font);d.rect(18,18,806,559).lineWidth(5).stroke('#0b3d75');d.rect(29,29,784,537).lineWidth(1.5).stroke('#c89a38');if(logo)d.image(logo,48,48,{fit:[88,88]});d.fillColor('#0b3d75').fontSize(36).text('المهني',0,80,{align:'center'});d.fillColor('#c89a38').fontSize(28).text('شهادة إكمال دورة تدريبية',0,145,{align:'center'});d.fillColor('#24364b').fontSize(20).text('تشهد منصة المهني بأن الطالب / الطالبة',0,220,{align:'center'});d.fillColor('#0b3d75').fontSize(30).text(name,60,270,{width:720,align:'center'});d.fillColor('#24364b').fontSize(20).text('قد أتم بنجاح دورة',0,330,{align:'center'});d.fillColor('#0b3d75').fontSize(25).text(course,60,370,{width:720,align:'center'});d.fillColor('#24364b').fontSize(18).text('الاختصاص: '+specialty,60,425,{width:720,align:'center'});d.fontSize(11).fillColor('#555').text('رقم الشهادة: '+id,45,510);d.text('تاريخ الإصدار: '+new Date().toLocaleDateString('ar-IQ'),45,530);d.image(qr,700,475,{fit:[75,75]});d.end()})}
-exports.issueCourseCertificate=onCall({region:REGION,secrets:[SMTP_USER,SMTP_APP_PASSWORD],timeoutSeconds:120,memory:'1GiB'},async req=>{const uid=await user(req);await vip(uid);const id=clean(req.data?.courseId,100);const done=(await db.ref('courseCompletions/'+uid+'/'+id).get()).val();if(!done?.completed)throw new HttpsError('failed-precondition','لم تعتمد الإدارة إكمال هذه الدورة بعد');const p=(await db.ref('students/'+uid).get()).val()||{},name=clean(p.username||p.name,120),specialty=clean(p.specialty||'غير محدد',120),email=clean(p.email||req.auth.token.email,254);if(!name||!email.includes('@'))throw new HttpsError('failed-precondition','أكمل اسمك وبريدك');const cert='MH-'+Date.now().toString(36).toUpperCase()+'-'+crypto.randomBytes(3).toString('hex').toUpperCase(),url='https://ain-alnajaf-almihani.netlify.app/certificate-verify.html?id='+cert,qr=await QRCode.toBuffer(url,{width:220});let logo=null;try{const lr=await fetch('https://raw.githubusercontent.com/qwqwas135-rgb/al-mihani-app/main/al-mihani-icon.png');if(lr.ok)logo=Buffer.from(await lr.arrayBuffer())}catch(e){}const data=await pdf(name,done.courseName,specialty,cert,qr,logo),file='certificates/'+uid+'/'+cert+'.pdf';await bucket.file(file).save(data,{metadata:{contentType:'application/pdf'}});const mailer=nodemailer.createTransport({host:'smtp.gmail.com',port:465,secure:true,auth:{user:SMTP_USER.value(),pass:SMTP_APP_PASSWORD.value()}});await mailer.sendMail({from:SMTP_USER.value(),to:email,subject:'شهادة إكمال دورة - المهني',html:'<div dir="rtl"><h2>مبارك إكمال الدورة</h2><p>رقم الشهادة '+cert+'</p><p><a href="'+url+'">التحقق من الشهادة</a></p></div>',attachments:[{filename:cert+'.pdf',content:data,contentType:'application/pdf'}]});const rec={certId:cert,uid,studentName:name,email,courseId:id,courseName:done.courseName,specialty,issuedAt:Date.now(),storagePath:file,verifyUrl:url,status:'issued'};await db.ref('certificates/'+uid+'/'+cert).set(rec);await db.ref('certificateLookup/'+cert).set({studentName:name,courseName:done.courseName,issuedAt:rec.issuedAt,status:'valid'});return {ok:true,certId:cert,email,verifyUrl:url}});
+async function issueCertificate(uid,id){
+ await vip(uid);
+ if(!id)throw new HttpsError('invalid-argument','حدد الدورة');
+ const done=(await db.ref('courseCompletions/'+uid+'/'+id).get()).val();
+ if(!done?.completed)throw new HttpsError('failed-precondition','لم تعتمد الإدارة إكمال هذه الدورة بعد');
+ const previous=(await db.ref('certificates/'+uid).get()).val()||{};
+ const existing=Object.values(previous).find(x=>x.courseId===id);
+ if(existing)return {ok:true,certId:existing.certId,email:existing.email,verifyUrl:existing.verifyUrl,alreadyIssued:true};
+ const p=(await db.ref('students/'+uid).get()).val()||{};
+ const name=clean(p.username||p.name,120),specialty=clean(p.specialty||'غير محدد',120),email=clean(p.email||'',254);
+ if(!name||!email.includes('@'))throw new HttpsError('failed-precondition','أكمل اسمك وبريدك في الملف الشخصي');
+ const cert='MH-'+Date.now().toString(36).toUpperCase()+'-'+crypto.randomBytes(3).toString('hex').toUpperCase();
+ const url='https://ain-alnajaf-almihani.netlify.app/certificate-verify.html?id='+cert;
+ const qr=await QRCode.toBuffer(url,{width:220});
+ let logo=null;
+ try{const lr=await fetch('https://raw.githubusercontent.com/qwqwas135-rgb/al-mihani-app/main/al-mihani-icon.png');if(lr.ok)logo=Buffer.from(await lr.arrayBuffer())}catch(e){}
+ const data=await pdf(name,done.courseName,specialty,cert,qr,logo),file='certificates/'+uid+'/'+cert+'.pdf';
+ await bucket.file(file).save(data,{metadata:{contentType:'application/pdf'}});
+ const mailer=nodemailer.createTransport({host:'smtp.gmail.com',port:465,secure:true,auth:{user:SMTP_USER.value(),pass:SMTP_APP_PASSWORD.value()}});
+ await mailer.sendMail({from:SMTP_USER.value(),to:email,subject:'شهادة إكمال دورة - المهني',html:'<div dir="rtl"><h2>مبارك إكمال الدورة</h2><p>رقم الشهادة '+cert+'</p><p><a href="'+url+'">التحقق من الشهادة</a></p></div>',attachments:[{filename:cert+'.pdf',content:data,contentType:'application/pdf'}]});
+ const rec={certId:cert,uid,studentName:name,email,courseId:id,courseName:done.courseName,specialty,issuedAt:Date.now(),storagePath:file,verifyUrl:url,status:'issued'};
+ await db.ref('certificates/'+uid+'/'+cert).set(rec);
+ await db.ref('certificateLookup/'+cert).set({studentName:name,courseName:done.courseName,specialty,issuedAt:rec.issuedAt,status:'valid'});
+ return {ok:true,certId:cert,email,verifyUrl:url};
+}
+exports.issueCourseCertificate=onCall({region:REGION,secrets:[SMTP_USER,SMTP_APP_PASSWORD],timeoutSeconds:120,memory:'1GiB'},async req=>issueCertificate(await user(req),clean(req.data?.courseId,100)));
+exports.autoIssueCourseCertificate=onValueCreated({ref:'/courseCompletions/{uid}/{courseId}',region:REGION,secrets:[SMTP_USER,SMTP_APP_PASSWORD],timeoutSeconds:120,memory:'1GiB',retry:true},async event=>{
+ const value=event.data.val();if(!value?.completed)return;
+ try{await issueCertificate(event.params.uid,event.params.courseId)}
+ catch(e){logger.error('Automatic certificate issue failed',{uid:event.params.uid,courseId:event.params.courseId,error:e.message});throw e}
+});
 exports.verifyCertificate=onCall({region:REGION},async req=>{const id=clean(req.data?.certId,80),v=(await db.ref('certificateLookup/'+id).get()).val();return v?{valid:v.status==='valid',studentName:v.studentName,courseName:v.courseName,issuedAt:v.issuedAt}:{valid:false}});
 async function ai(uid,q,img){await vip(uid);const input=img?[{role:'user',content:[{type:'input_text',text:q||'حل المسألة الظاهرة بالصورة خطوة خطوة'},{type:'input_image',image_url:img}]}]:q;const r=await fetch('https://api.openai.com/v1/responses',{method:'POST',headers:{Authorization:'Bearer '+OPENAI_API_KEY.value(),'Content-Type':'application/json'},body:JSON.stringify({model:'gpt-4.1-mini',input:[{role:'system',content:'أنت مدرس مساعد للتعليم المهني. أجب بالعربية الواضحة واشرح خطوة خطوة ولا تخترع معلومات.'},{role:'user',content:input}]})});if(!r.ok)throw new HttpsError('unavailable','المدرس الذكي غير متاح');const v=await r.json();return (v.output||[]).flatMap(x=>x.content||[]).filter(x=>x.type==='output_text').map(x=>x.text).join('\n')}
 exports.askSmartTeacher=onCall({region:REGION,secrets:[OPENAI_API_KEY]},async req=>({answer:await ai(await user(req),clean(req.data?.question,4000),null)}));
