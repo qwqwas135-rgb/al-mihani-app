@@ -20,10 +20,7 @@ workflows:
           npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets sharp
 
           mkdir -p www
-          cp index.html manifest.json sw.js vip-ui.js delete-account.html www/
-          mkdir -p www/icons
-          cp icon-192.png www/icons/icon-192.png
-          cp icon-512.png www/icons/icon-512.png
+          cp index.html manifest.json sw.js vip-ui.js delete-account.html certificate-verify.html icon-192.png icon-512.png www/
 
           mkdir -p assets
 
