@@ -1,13 +1,10 @@
 'use strict';
 const {onCall,HttpsError}=require('firebase-functions/v2/https');
-const {onValueCreated}=require('firebase-functions/v2/database');
-const logger=require('firebase-functions/logger');
 const {onSchedule}=require('firebase-functions/v2/scheduler');
-const nodemailer=require('nodemailer');
 const {defineSecret}=require('firebase-functions/params');
-const admin=require('firebase-admin'),crypto=require('node:crypto'),PDFDocument=require('pdfkit'),QRCode=require('qrcode'),fs=require('node:fs'),path=require('node:path');
+const admin=require('firebase-admin'),crypto=require('node:crypto');
 admin.initializeApp();const db=admin.database(),bucket=admin.storage().bucket(),REGION='europe-west1',PRICE=5000,PERIOD=30*86400000;
-const SMTP_USER=defineSecret('SMTP_USER'),SMTP_APP_PASSWORD=defineSecret('SMTP_APP_PASSWORD'),OPENAI_API_KEY=defineSecret('OPENAI_API_KEY');
+const OPENAI_API_KEY=defineSecret('OPENAI_API_KEY');
 const clean=(v,n=200)=>String(v??'').trim().slice(0,n);
 async function user(req){if(!req.auth)throw new HttpsError('unauthenticated','سجّل الدخول أولاً');return req.auth.uid}
 async function isAdmin(uid){if((await db.ref('admins/'+uid).get()).val()!==true)throw new HttpsError('permission-denied','للإدارة فقط')}
@@ -18,40 +15,6 @@ exports.redeemVipCode=onCall({region:REGION},async req=>{const uid=await user(re
 exports.getVipStatus=onCall({region:REGION},async req=>{const uid=await user(req),v=(await db.ref('vipSubscriptions/'+uid).get()).val();if(v?.status==='active'&&v.expiresAt<=Date.now()){await db.ref().update({['vipSubscriptions/'+uid+'/status']:'expired',['students/'+uid+'/vip/status']:'expired'});return status({...v,status:'expired'})}return status(v)});
 exports.adminVipOverview=onCall({region:REGION},async req=>{const uid=await user(req);await isAdmin(uid);const [a,b,c]=await Promise.all([db.ref('vipCodes').get(),db.ref('vipSubscriptions').get(),db.ref('students').get()]),codes=a.val()||{},subs=b.val()||{},students=c.val()||{};return {codes:Object.entries(codes).map(([code,v])=>({code,...v})),subscriptions:Object.entries(subs).map(([uid,v])=>({uid,...v,studentName:students[uid]?.username||students[uid]?.email||uid})),unused:Object.values(codes).filter(x=>x.status==='unused').length,active:Object.values(subs).filter(x=>x.status==='active'&&x.expiresAt>Date.now()).length}});
 exports.expireVipSubscriptions=onSchedule({region:REGION,schedule:'every 60 minutes',timeZone:'Asia/Baghdad'},async()=>{const s=await db.ref('vipSubscriptions').get(),u={},now=Date.now();s.forEach(x=>{const v=x.val();if(v?.status==='active'&&v.expiresAt<=now){u['vipSubscriptions/'+x.key+'/status']='expired';u['students/'+x.key+'/vip/status']='expired'}});if(Object.keys(u).length)await db.ref().update(u)});
-exports.adminSetCourseCompletion=onCall({region:REGION},async req=>{const uid=await user(req);await isAdmin(uid);const sid=clean(req.data?.studentUid,128),id=clean(req.data?.courseId,100),name=clean(req.data?.courseName,160);if(!sid||!id||!name)throw new HttpsError('invalid-argument','بيانات الدورة مطلوبة');await db.ref('courseCompletions/'+sid+'/'+id).set({completed:true,courseName:name,completedAt:Date.now(),markedBy:uid});return {ok:true}});
-function pdf(name,course,specialty,id,qr,logo){return new Promise((resolve,reject)=>{const d=new PDFDocument({size:'A4',layout:'landscape',margin:35}),chunks=[];d.on('data',x=>chunks.push(x));d.on('end',()=>resolve(Buffer.concat(chunks)));d.on('error',reject);const font=path.join(__dirname,'node_modules','@fontsource','noto-naskh-arabic','files','noto-naskh-arabic-arabic-400-normal.woff2');if(fs.existsSync(font))d.font(font);d.rect(18,18,806,559).lineWidth(5).stroke('#0b3d75');d.rect(29,29,784,537).lineWidth(1.5).stroke('#c89a38');if(logo)d.image(logo,48,48,{fit:[88,88]});d.fillColor('#0b3d75').fontSize(36).text('المهني',0,80,{align:'center'});d.fillColor('#c89a38').fontSize(28).text('شهادة إكمال دورة تدريبية',0,145,{align:'center'});d.fillColor('#24364b').fontSize(20).text('تشهد منصة المهني بأن الطالب / الطالبة',0,220,{align:'center'});d.fillColor('#0b3d75').fontSize(30).text(name,60,270,{width:720,align:'center'});d.fillColor('#24364b').fontSize(20).text('قد أتم بنجاح دورة',0,330,{align:'center'});d.fillColor('#0b3d75').fontSize(25).text(course,60,370,{width:720,align:'center'});d.fillColor('#24364b').fontSize(18).text('الاختصاص: '+specialty,60,425,{width:720,align:'center'});d.fontSize(11).fillColor('#555').text('رقم الشهادة: '+id,45,510);d.text('تاريخ الإصدار: '+new Date().toLocaleDateString('ar-IQ'),45,530);d.image(qr,700,475,{fit:[75,75]});d.end()})}
-async function issueCertificate(uid,id){
- await vip(uid);
- if(!id)throw new HttpsError('invalid-argument','حدد الدورة');
- const done=(await db.ref('courseCompletions/'+uid+'/'+id).get()).val();
- if(!done?.completed)throw new HttpsError('failed-precondition','لم تعتمد الإدارة إكمال هذه الدورة بعد');
- const previous=(await db.ref('certificates/'+uid).get()).val()||{};
- const existing=Object.values(previous).find(x=>x.courseId===id);
- if(existing)return {ok:true,certId:existing.certId,email:existing.email,verifyUrl:existing.verifyUrl,alreadyIssued:true};
- const p=(await db.ref('students/'+uid).get()).val()||{};
- const name=clean(p.username||p.name,120),specialty=clean(p.specialty||'غير محدد',120),email=clean(p.email||'',254);
- if(!name||!email.includes('@'))throw new HttpsError('failed-precondition','أكمل اسمك وبريدك في الملف الشخصي');
- const cert='MH-'+Date.now().toString(36).toUpperCase()+'-'+crypto.randomBytes(3).toString('hex').toUpperCase();
- const url='https://ain-alnajaf-almihani.netlify.app/certificate-verify.html?id='+cert;
- const qr=await QRCode.toBuffer(url,{width:220});
- let logo=null;
- try{const lr=await fetch('https://raw.githubusercontent.com/qwqwas135-rgb/al-mihani-app/main/al-mihani-icon.png');if(lr.ok)logo=Buffer.from(await lr.arrayBuffer())}catch(e){}
- const data=await pdf(name,done.courseName,specialty,cert,qr,logo),file='certificates/'+uid+'/'+cert+'.pdf';
- await bucket.file(file).save(data,{metadata:{contentType:'application/pdf'}});
- const mailer=nodemailer.createTransport({host:'smtp.gmail.com',port:465,secure:true,auth:{user:SMTP_USER.value(),pass:SMTP_APP_PASSWORD.value()}});
- await mailer.sendMail({from:SMTP_USER.value(),to:email,subject:'شهادة إكمال دورة - المهني',html:'<div dir="rtl"><h2>مبارك إكمال الدورة</h2><p>رقم الشهادة '+cert+'</p><p><a href="'+url+'">التحقق من الشهادة</a></p></div>',attachments:[{filename:cert+'.pdf',content:data,contentType:'application/pdf'}]});
- const rec={certId:cert,uid,studentName:name,email,courseId:id,courseName:done.courseName,specialty,issuedAt:Date.now(),storagePath:file,verifyUrl:url,status:'issued'};
- await db.ref('certificates/'+uid+'/'+cert).set(rec);
- await db.ref('certificateLookup/'+cert).set({studentName:name,courseName:done.courseName,specialty,issuedAt:rec.issuedAt,status:'valid'});
- return {ok:true,certId:cert,email,verifyUrl:url};
-}
-exports.issueCourseCertificate=onCall({region:REGION,secrets:[SMTP_USER,SMTP_APP_PASSWORD],timeoutSeconds:120,memory:'1GiB'},async req=>issueCertificate(await user(req),clean(req.data?.courseId,100)));
-exports.autoIssueCourseCertificate=onValueCreated({ref:'/courseCompletions/{uid}/{courseId}',region:REGION,secrets:[SMTP_USER,SMTP_APP_PASSWORD],timeoutSeconds:120,memory:'1GiB',retry:true},async event=>{
- const value=event.data.val();if(!value?.completed)return;
- try{await issueCertificate(event.params.uid,event.params.courseId)}
- catch(e){logger.error('Automatic certificate issue failed',{uid:event.params.uid,courseId:event.params.courseId,error:e.message});throw e}
-});
-exports.verifyCertificate=onCall({region:REGION},async req=>{const id=clean(req.data?.certId,80),v=(await db.ref('certificateLookup/'+id).get()).val();return v?{valid:v.status==='valid',studentName:v.studentName,courseName:v.courseName,issuedAt:v.issuedAt}:{valid:false}});
 async function ai(uid,q,img){await vip(uid);const input=img?[{role:'user',content:[{type:'input_text',text:q||'حل المسألة الظاهرة بالصورة خطوة خطوة'},{type:'input_image',image_url:img}]}]:q;const r=await fetch('https://api.openai.com/v1/responses',{method:'POST',headers:{Authorization:'Bearer '+OPENAI_API_KEY.value(),'Content-Type':'application/json'},body:JSON.stringify({model:'gpt-4.1-mini',input:[{role:'system',content:'أنت مدرس مساعد للتعليم المهني. أجب بالعربية الواضحة واشرح خطوة خطوة ولا تخترع معلومات.'},{role:'user',content:input}]})});if(!r.ok)throw new HttpsError('unavailable','المدرس الذكي غير متاح');const v=await r.json();return (v.output||[]).flatMap(x=>x.content||[]).filter(x=>x.type==='output_text').map(x=>x.text).join('\n')}
 exports.askSmartTeacher=onCall({region:REGION,secrets:[OPENAI_API_KEY]},async req=>({answer:await ai(await user(req),clean(req.data?.question,4000),null)}));
 exports.solveProblemImage=onCall({region:REGION,secrets:[OPENAI_API_KEY],timeoutSeconds:90},async req=>{const img=String(req.data?.imageDataUrl||'');if(!/^data:image\/(png|jpeg|webp);base64,/.test(img)||img.length>5500000)throw new HttpsError('invalid-argument','صورة غير صالحة أو كبيرة');return {answer:await ai(await user(req),clean(req.data?.question,1000),img)}});
@@ -63,3 +26,31 @@ exports.getStudySchedule=onCall({region:REGION},async req=>{const uid=await user
 exports.getStudentAnalytics=onCall({region:REGION},async req=>{const uid=await user(req);await vip(uid);const v=(await db.ref('studentScores/'+uid).get()).val()||{},a=Object.values(v);const scores=a.map(x=>Number(x.score)||0);return {count:a.length,average:scores.length?Math.round(scores.reduce((x,y)=>x+y,0)/scores.length):0,best:scores.length?Math.max(...scores):0,recent:a.sort((x,y)=>(y.createdAt||0)-(x.createdAt||0)).slice(0,20)};});
 exports.getVipNotifications=onCall({region:REGION},async req=>{const uid=await user(req);await vip(uid);const [a,l]=await Promise.all([db.ref('announcements').limitToLast(20).get(),db.ref('lectures').limitToLast(20).get()]);return {announcements:a.val()||{},lectures:l.val()||{}};});
 exports.submitVipQuiz=onCall({region:REGION},async req=>{const uid=await user(req);await vip(uid);const answers=req.data?.answers||{};const raw=(await db.ref('questionBank').get()).val()||{};const qs=Object.entries(raw).slice(0,20);const total=qs.length;let correct=0;for(const [id,q] of qs){if(Array.isArray(q.options)&&String(answers[id])===String(q.correctIndex))correct++;}if(!total)throw new HttpsError('failed-precondition','لا توجد أسئلة متاحة في بنك الأسئلة');const score=Math.round(correct/total*100),record={score,total:100,correct,questions:total,topic:clean(req.data?.topic,120),createdAt:Date.now()};await db.ref('studentScores/'+uid).push(record);return record;});
+
+exports.adminSaveVipItem=onCall({region:REGION},async req=>{
+ const uid=await user(req);await isAdmin(uid);
+ const type=clean(req.data?.type,30),id=clean(req.data?.id,100)||crypto.randomUUID();
+ const allowed={questions:'questionBank',library:'library',opportunities:'opportunities'};
+ const path=allowed[type];if(!path)throw new HttpsError('invalid-argument','نوع المحتوى غير صحيح');
+ const x=req.data?.item||{};
+ const item={title:clean(x.title,180),description:clean(x.description,3000),createdAt:Date.now(),updatedBy:uid};
+ if(!item.title)throw new HttpsError('invalid-argument','العنوان مطلوب');
+ if(type==='questions'){
+  item.question=clean(x.question||x.title,1200);
+  item.options=Array.isArray(x.options)?x.options.slice(0,6).map(v=>clean(v,300)):[];
+  item.correctIndex=Math.max(0,Math.min(item.options.length-1,Number(x.correctIndex)||0));
+  item.subject=clean(x.subject,100);
+  if(item.options.length<2)throw new HttpsError('invalid-argument','أدخل خيارين على الأقل');
+ } else {
+  item.url=clean(x.url,1000);item.subject=clean(x.subject,100);
+  if(item.url&&!/^https:\/\//i.test(item.url))throw new HttpsError('invalid-argument','الرابط يجب أن يبدأ https://');
+ }
+ await db.ref(path+'/'+id).set(item);return {ok:true,id,item};
+});
+exports.adminDeleteVipItem=onCall({region:REGION},async req=>{
+ const uid=await user(req);await isAdmin(uid);
+ const type=clean(req.data?.type,30),id=clean(req.data?.id,100);
+ const allowed={questions:'questionBank',library:'library',opportunities:'opportunities'};
+ const path=allowed[type];if(!path||!id)throw new HttpsError('invalid-argument','بيانات الحذف غير صحيحة');
+ await db.ref(path+'/'+id).remove();return {ok:true};
+});
