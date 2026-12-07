@@ -2,7 +2,7 @@
   "name": "al-mihani-functions",
   "private": true,
   "engines": {
-    "node": "20"
+    "node": "22"
   },
   "main": "index.js",
   "scripts": {
