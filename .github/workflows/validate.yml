@@ -19,3 +19,5 @@ jobs:
         run: npm install --prefix functions
       - name: Check backend JavaScript syntax
         run: node --check functions/index.js
+      - name: Check VIP browser JavaScript syntax
+        run: node --check vip-ui.js
