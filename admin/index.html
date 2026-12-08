@@ -62,7 +62,38 @@ auth.onAuthStateChanged(async u=>{if(!u)return;try{const a=await db.ref("admins/
 async function logout(){await auth.signOut();adminUser=null;$("app").classList.add("hidden");$("loginBox").classList.remove("hidden");$("logout").classList.add("hidden");$("who").textContent=""}
 function tab(id,b){document.querySelectorAll(".page").forEach(x=>x.classList.add("hidden"));$(id).classList.remove("hidden");document.querySelectorAll(".tabs button").forEach(x=>x.classList.remove("active"));b.classList.add("active");if(id==="students")loadStudents();if(id==="lectures")loadLectures();if(id==="announcements")loadAnnouncements();if(id==="vip")loadVip()}
 async function refreshAll(){await Promise.all([loadStudents(),loadLectures(),loadAnnouncements(),loadVip()])}
-async function loadStudents(){try{msg("studentsMsg","جاري جلب جميع الحسابات من Firebase Authentication...");const r=await call("adminStudentsOverview")({});students=r.data.students||[];$("totalStudents").textContent=r.data.total??students.length;$("activeVip").textContent=r.data.activeVip??0;renderStudents();msg("studentsMsg","تم جلب "+students.length+" حساب. القائمة تشمل حسابات Authentication حتى لو لم يكتمل ملف الطالب.");}catch(e){msg("studentsMsg","تعذر جلب الحسابات: "+e.message)}}
+async function loadStudents(){
+ msg("studentsMsg","جاري جلب الحسابات...");
+ try{
+  const r=await call("adminStudentsOverview")({});
+  students=Array.isArray(r.data?.students)?r.data.students:[];
+  $("totalStudents").textContent=r.data?.total??students.length;
+  $("activeVip").textContent=r.data?.activeVip??0;
+  renderStudents();
+  msg("studentsMsg","تم جلب "+students.length+" حساب من Firebase Authentication.");
+ }catch(e){
+  const functionError=e?.message||String(e);
+  try{
+   const snap=await db.ref("students").once("value");
+   const raw=snap.val()||{};
+   students=Object.entries(raw).map(([uid,p])=>({
+    uid,username:p?.username||p?.name||(p?.email||"").split("@")[0]||"طالب",
+    email:p?.email||"",specialty:p?.specialty||"",
+    vipStatus:p?.vip?.status||"inactive",
+    expiresAt:Number(p?.vip?.expiresAt)||null,
+    createdAt:Number(p?.createdAt)||null
+   })).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0));
+   $("totalStudents").textContent=students.length;
+   $("activeVip").textContent=students.filter(s=>s.vipStatus==="active"&&s.expiresAt>Date.now()).length;
+   renderStudents();
+   msg("studentsMsg",students.length
+    ?"تعذر جلب قائمة Authentication، فعرضنا "+students.length+" طالب من ملفات قاعدة البيانات مؤقتاً.\nسبب تعذر Authentication: "+functionError
+    :"لم نجد ملفات طلاب في قاعدة البيانات، كما تعذر جلب حسابات Authentication.\nالخطأ: "+functionError);
+  }catch(dbError){
+   msg("studentsMsg","فشل جلب الحسابات من المصدرين.\nAuthentication: "+functionError+"\nقاعدة البيانات: "+(dbError?.message||dbError));
+  }
+ }
+}
 function renderStudents(){const q=$("studentSearch").value.trim().toLowerCase();const rows=students.filter(s=>[s.username,s.email,s.uid,s.specialty].join(" ").toLowerCase().includes(q));$("studentRows").innerHTML=rows.map(s=>"<tr><td>"+esc(s.username||"طالب")+"<br><small>"+esc(s.uid)+"</small></td><td>"+esc(s.email||"—")+"</td><td>"+esc(s.specialty||"—")+"</td><td>"+(s.vipStatus==="active"&&s.expiresAt>Date.now()?"فعال حتى "+date(s.expiresAt):"غير فعال")+"</td><td class='actions'><button onclick='pickVip("+JSON.stringify(s.uid)+")'>تفعيل VIP</button><button class='danger' onclick='removeStudent("+JSON.stringify(s.uid)+","+JSON.stringify(s.email||s.username||"الطالب")+")'>حذف الحساب</button></td></tr>").join("")||"<tr><td colspan='5'>لا توجد نتائج</td></tr>"}
 function pickVip(uid){$("vipUid").value=uid;tab("vip",document.querySelector('[data-tab="vip"]'))}
 async function activateVip(){const uid=$("vipUid").value.trim();if(!uid)return msg("vipRows","أدخل UID الطالب");if(!confirm("تأكيد تفعيل VIP لهذا الطالب لمدة 30 يوماً؟"))return;msg("vipRows","جاري التفعيل...");try{const r=await call("adminActivateVip")({studentUid:uid});msg("vipRows","تم التفعيل. تاريخ الانتهاء: "+new Date(r.data.expiresAt).toLocaleString("ar-IQ"));await loadStudents();}catch(e){msg("vipRows",e.message)}}
