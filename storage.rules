@@ -1,6 +1,24 @@
 rules_version = '2';
 service firebase.storage {
- match /b/{bucket}/o {
-  match /videos/{uid}/{fileName} { allow read: if true; allow write: if request.auth != null && request.auth.uid == uid && request.resource.size < 200 * 1024 * 1024 && request.resource.contentType.matches('video/(mp4|webm|quicktime)'); }
- }
+  match /b/{bucket}/o {
+    match /videos/{uid}/{fileName} {
+      allow read: if true;
+      allow create, update: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource != null
+        && request.resource.size < 200 * 1024 * 1024
+        && request.resource.contentType.matches('video/(mp4|webm|quicktime)');
+      allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+
+    match /announcements/{uid}/{fileName} {
+      allow read: if true;
+      allow create, update: if request.auth != null
+        && request.auth.uid == uid
+        && request.resource != null
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp|gif)');
+      allow delete: if request.auth != null && request.auth.uid == uid;
+    }
+  }
 }
