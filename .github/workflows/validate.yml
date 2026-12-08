@@ -1,0 +1,25 @@
+name: Validate Mihani backend
+on:
+  push:
+    branches:
+      - main
+      - feature/vip-certificates-completion
+  pull_request:
+    branches:
+      - main
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install backend dependencies
+        run: npm install --prefix functions
+      - name: Check backend JavaScript syntax
+        run: node --check functions/index.js
+      - name: Check VIP browser JavaScript syntax
+        run: node --check vip-ui.js
+      - name: Check standalone admin browser JavaScript syntax
+        run: node -e "const fs=require('fs');const h=fs.readFileSync('admin/index.html','utf8');const a=[...h.matchAll(/<script>([\\s\\S]*?)<\\/script>/g)];if(!a.length)throw Error('No inline admin script found');for(const x of a)new Function(x[1]);"

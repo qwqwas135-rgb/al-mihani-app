@@ -1,0 +1,29 @@
+name: Package Mihani project
+on:
+  push:
+    branches:
+      - feature/vip-certificates-completion
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare Netlify upload folder
+        run: |
+          mkdir -p netlify-package
+          cp index.html manifest.json sw.js delete-account.html vip-ui.js netlify-package/
+          cp icon-192.png icon-512.png icon.png al-mihani-icon.png netlify-package/
+      - name: Create upload ZIPs
+        run: |
+          cd netlify-package && zip -r ../mihani-netlify-upload.zip . && cd ..
+          zip -r mihani-full-source.zip . -x ".git/*" ".github/*"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mihani-netlify-upload
+          path: mihani-netlify-upload.zip
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mihani-full-source
+          path: mihani-full-source.zip
+          retention-days: 7
