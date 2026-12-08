@@ -53,3 +53,17 @@ exports.adminDeleteVipItem=onCall({region:REGION},async req=>{
  const path=allowed[type];if(!path||!id)throw new HttpsError('invalid-argument','بيانات الحذف غير صحيحة');
  await db.ref(path+'/'+id).remove();return {ok:true};
 });
+
+exports.adminDeleteStudent=onCall({region:REGION},async req=>{
+ const adminUid=await user(req);await isAdmin(adminUid);
+ const studentUid=clean(req.data?.studentUid,128);
+ if(!studentUid||studentUid===adminUid)throw new HttpsError('invalid-argument','حساب الطالب غير صالح');
+ if((await db.ref('admins/'+studentUid).get()).val()===true)throw new HttpsError('permission-denied','لا يمكن حذف حساب إداري من هذه اللوحة');
+ let authExists=true;try{await admin.auth().getUser(studentUid)}catch(e){if(e.code==='auth/user-not-found')authExists=false;else throw e}
+ if(!authExists && !(await db.ref('students/'+studentUid).get()).exists())throw new HttpsError('not-found','الحساب غير موجود');
+ const paths=['students/'+studentUid,'vipSubscriptions/'+studentUid,'studentScores/'+studentUid,'studySchedules/'+studentUid];
+ const updates={};for(const p of paths)updates[p]=null;
+ await db.ref().update(updates);
+ if(authExists)await admin.auth().deleteUser(studentUid);
+ return {ok:true,deletedUid:studentUid};
+});
