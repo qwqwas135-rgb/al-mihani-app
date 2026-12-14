@@ -117,11 +117,10 @@ workflows:
           if not variables.exists():
               raise SystemExit("ERROR: variables.gradle not found")
 
-          # Enforce Android 7.0 (API 24) in Capacitor's shared SDK variables.
           vtext = variables.read_text()
           vtext, count = re.subn(
-              r'(?m)(minSdkVersion\\s*=\\s*)\\d+',
-              r'\\g<1>24',
+              r'(?m)(minSdkVersion\s*=\s*)\d+',
+              r'\g<1>24',
               vtext,
               count=1
           )
@@ -130,12 +129,11 @@ workflows:
           variables.write_text(vtext)
 
           text = app.read_text()
-
-          # Keep each uploaded Play version code higher than earlier uploads.
           build_no = int(os.environ.get("BUILD_NUMBER", "1") or "1")
           version_code = 2000 + build_no
+
           text, count = re.subn(
-              r'\\bversionCode\\s+\\d+',
+              r'\bversionCode\s+\d+',
               f'versionCode {version_code}',
               text,
               count=1
@@ -144,7 +142,7 @@ workflows:
               raise SystemExit("ERROR: versionCode not found")
 
           text, count = re.subn(
-              r'\\bversionName\\s+["\\'][^"\\']+["\\']',
+              r"\bversionName\s+['\"][^'\"]+['\"]",
               'versionName "1.0.2"',
               text,
               count=1
@@ -153,7 +151,7 @@ workflows:
               raise SystemExit("ERROR: versionName not found")
 
           def block(source, name, start_at=0):
-              match = re.search(r'\\b' + re.escape(name) + r'\\s*\\{', source[start_at:])
+              match = re.search(r'\b' + re.escape(name) + r'\s*\{', source[start_at:])
               if not match:
                   return None
               begin = start_at + match.start()
@@ -172,23 +170,22 @@ workflows:
           if not android:
               raise SystemExit("ERROR: Android block not found")
 
-          # Set minSdkVersion directly in defaultConfig, creating it only if needed.
           default_config = block(text, "defaultConfig", android[1])
           if default_config:
               section = text[default_config[0]:default_config[2] + 1]
               section, count = re.subn(
-                  r'(?m)(^\\s*minSdkVersion\\s+)(?:rootProject\\.ext\\.minSdkVersion|\\d+)',
-                  r'\\g<1>24',
+                  r'(?m)(^\s*minSdkVersion\s+)(?:rootProject\.ext\.minSdkVersion|\d+)',
+                  r'\g<1>24',
                   section,
                   count=1
               )
               if count == 0:
                   brace = section.find("{")
-                  section = section[:brace + 1] + "\\n        minSdkVersion 24" + section[brace + 1:]
+                  section = section[:brace + 1] + "\n        minSdkVersion 24" + section[brace + 1:]
               text = text[:default_config[0]] + section + text[default_config[2] + 1:]
           else:
               android = block(text, "android")
-              text = text[:android[1] + 1] + "\\n    defaultConfig {\\n        minSdkVersion 24\\n    }\\n" + text[android[1] + 1:]
+              text = text[:android[1] + 1] + "\n    defaultConfig {\n        minSdkVersion 24\n    }\n" + text[android[1] + 1:]
 
           release_signing = """    release {
                   storeFile file(System.getenv("CM_KEYSTORE_PATH"))
@@ -204,9 +201,9 @@ workflows:
               if release_cfg:
                   text = text[:release_cfg[0]] + release_signing + text[release_cfg[2] + 1:]
               else:
-                  text = text[:signing[2]] + "\\n" + release_signing + "\\n    " + text[signing[2]:]
+                  text = text[:signing[2]] + "\n" + release_signing + "\n    " + text[signing[2]:]
           else:
-              text = text[:android[1] + 1] + "\\n    signingConfigs {\\n" + release_signing + "\\n    }\\n" + text[android[1] + 1:]
+              text = text[:android[1] + 1] + "\n    signingConfigs {\n" + release_signing + "\n    }\n" + text[android[1] + 1:]
 
           android = block(text, "android")
           build_types = block(text, "buildTypes", android[1])
@@ -215,13 +212,13 @@ workflows:
               if release:
                   release_text = text[release[0]:release[2] + 1]
                   if "signingConfig signingConfigs.release" not in release_text:
-                      release_text = release_text[:-1] + "\\n            signingConfig signingConfigs.release\\n        }"
+                      release_text = release_text[:-1] + "\n            signingConfig signingConfigs.release\n        }"
                       text = text[:release[0]] + release_text + text[release[2] + 1:]
               else:
-                  text = text[:build_types[2]] + "\\n        release {\\n            signingConfig signingConfigs.release\\n        }\\n    " + text[build_types[2]:]
+                  text = text[:build_types[2]] + "\n        release {\n            signingConfig signingConfigs.release\n        }\n    " + text[build_types[2]:]
           else:
               android = block(text, "android")
-              text = text[:android[2]] + "\\n    buildTypes {\\n        release {\\n            signingConfig signingConfigs.release\\n        }\\n    }\\n" + text[android[2]:]
+              text = text[:android[2]] + "\n    buildTypes {\n        release {\n            signingConfig signingConfigs.release\n        }\n    }\n" + text[android[2]:]
 
           app.write_text(text)
           print("Minimum SDK: 24")
