@@ -72,28 +72,33 @@ workflows:
           python3 - <<'PY'
           from pathlib import Path
           import re
+          import os
 
           path = Path("android/app/build.gradle")
           text = path.read_text()
 
-          # رقم الإصدار = رقم البناء + 10، حتى ما يتعارض مع الإصدارات القديمة
-          import os
+          # رفع رقم الإصدار إلى نطاق جديد حتى يتجاوز إعدادات البناء السابقة
           build_no = int(os.environ.get("BUILD_NUMBER", "1") or "1")
-          version_code = 1000 + build_no
+          version_code = 2000 + build_no
 
-          text = re.sub(
+          text, code_count = re.subn(
               r'versionCode\s+\d+',
               f'versionCode {version_code}',
               text,
               count=1
           )
 
-          text = re.sub(
+          text, name_count = re.subn(
               r'versionName\s+[\'"][^\'"]+[\'"]',
-              'versionName "1.0.1"',
+              'versionName "1.0.2"',
               text,
               count=1
           )
+
+          if code_count != 1:
+              raise SystemExit("Could not set Android versionCode")
+          if name_count != 1:
+              raise SystemExit("Could not set Android versionName")
 
           if "signingConfigs {" not in text:
               signing_block = """
@@ -106,7 +111,6 @@ workflows:
                   }
               }
               """
-
               text = text.replace(
                   "    buildTypes {",
                   signing_block + "\n    buildTypes {",
@@ -114,12 +118,10 @@ workflows:
               )
 
           build_types = text.find("buildTypes {")
-
           if build_types == -1:
               raise SystemExit("buildTypes block not found")
 
           release = text.find("release {", build_types)
-
           if release == -1:
               raise SystemExit("release buildType not found")
 
@@ -140,19 +142,16 @@ workflows:
               raise SystemExit("Could not parse release block")
 
           release_block = text[release:end]
-
           if "signingConfig signingConfigs.release" not in release_block:
               release_block = (
                   release_block[:-1]
                   + "\n            signingConfig signingConfigs.release\n        }"
               )
-
               text = text[:release] + release_block + text[end:]
 
           path.write_text(text)
-
           print(f"Version code set to {version_code}")
-          print("Version name set to 1.0.1")
+          print("Version name set to 1.0.2")
           print("Release signing configured")
           PY
 
