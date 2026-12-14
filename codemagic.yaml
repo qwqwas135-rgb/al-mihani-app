@@ -114,174 +114,116 @@ workflows:
 
           if not app.exists():
               raise SystemExit("ERROR: app/build.gradle not found")
-
           if not variables.exists():
               raise SystemExit("ERROR: variables.gradle not found")
 
-          # Set minimum Android SDK to 24
+          # Enforce Android 7.0 (API 24) in Capacitor's shared SDK variables.
           vtext = variables.read_text()
-
           vtext, count = re.subn(
-              r'(?m)(minSdkVersion\s*=\s*)\d+',
-              r'\g<1>24',
+              r'(?m)(minSdkVersion\\s*=\\s*)\\d+',
+              r'\\g<1>24',
               vtext,
               count=1
           )
-
           if count != 1:
               raise SystemExit("ERROR: Could not update minSdkVersion in variables.gradle")
-
           variables.write_text(vtext)
 
           text = app.read_text()
 
-          # Set a new version code higher than previous uploads
+          # Keep each uploaded Play version code higher than earlier uploads.
           build_no = int(os.environ.get("BUILD_NUMBER", "1") or "1")
           version_code = 2000 + build_no
-
           text, count = re.subn(
-              r'\bversionCode\s+\d+',
+              r'\\bversionCode\\s+\\d+',
               f'versionCode {version_code}',
               text,
               count=1
           )
-
           if count != 1:
               raise SystemExit("ERROR: versionCode not found")
 
           text, count = re.subn(
-              r'\bversionName\s+["\'][^"\']+["\']',
+              r'\\bversionName\\s+["\\'][^"\\']+["\\']',
               'versionName "1.0.2"',
               text,
               count=1
           )
-
           if count != 1:
               raise SystemExit("ERROR: versionName not found")
 
-          def get_block(source, name, start=0):
-              match = re.search(
-                  r'\b' + re.escape(name) + r'\s*\{',
-                  source[start:]
-              )
-
+          def block(source, name, start_at=0):
+              match = re.search(r'\\b' + re.escape(name) + r'\\s*\\{', source[start_at:])
               if not match:
                   return None
-
-              begin = start + match.start()
+              begin = start_at + match.start()
               opening = source.find("{", begin)
               depth = 0
-
-              for i in range(opening, len(source)):
-                  if source[i] == "{":
+              for pos in range(opening, len(source)):
+                  if source[pos] == "{":
                       depth += 1
-                  elif source[i] == "}":
+                  elif source[pos] == "}":
                       depth -= 1
                       if depth == 0:
-                          return begin, opening, i
+                          return begin, opening, pos
+              raise SystemExit("ERROR: Unclosed Gradle block: " + name)
 
-              raise SystemExit("ERROR: Invalid block: " + name)
-
-          android = get_block(text, "android")
-
+          android = block(text, "android")
           if not android:
               raise SystemExit("ERROR: Android block not found")
 
-          # Explicitly enforce minSdkVersion in the app module as well.
-          # This prevents a plugin or generated Capacitor variable from leaving it at 22.
-          default_config = get_block(text, "defaultConfig", android[1])
-
-          if not default_config:
-              raise SystemExit("ERROR: defaultConfig block not found")
-
-          default_config_text = text[default_config[0]:default_config[2] + 1]
-          default_config_text, min_count = re.subn(
-              r'(?m)(^\s*minSdkVersion\s+)(?:rootProject\.ext\.minSdkVersion|\d+)',
-              r'\g<1>24',
-              default_config_text,
-              count=1
-          )
-
-          if min_count == 0:
-              default_config_text = (
-                  default_config_text[:default_config_text.find("{") + 1]
-                  + "\n        minSdkVersion 24"
-                  + default_config_text[default_config_text.find("{") + 1:]
+          # Set minSdkVersion directly in defaultConfig, creating it only if needed.
+          default_config = block(text, "defaultConfig", android[1])
+          if default_config:
+              section = text[default_config[0]:default_config[2] + 1]
+              section, count = re.subn(
+                  r'(?m)(^\\s*minSdkVersion\\s+)(?:rootProject\\.ext\\.minSdkVersion|\\d+)',
+                  r'\\g<1>24',
+                  section,
+                  count=1
               )
+              if count == 0:
+                  brace = section.find("{")
+                  section = section[:brace + 1] + "\\n        minSdkVersion 24" + section[brace + 1:]
+              text = text[:default_config[0]] + section + text[default_config[2] + 1:]
+          else:
+              android = block(text, "android")
+              text = text[:android[1] + 1] + "\\n    defaultConfig {\\n        minSdkVersion 24\\n    }\\n" + text[android[1] + 1:]
 
-          text = (
-              text[:default_config[0]]
-              + default_config_text
-              + text[default_config[2] + 1:]
-          )
-
-          signing = get_block(text, "signingConfigs", android[1])
-
-          release_signing = """
-              release {
+          release_signing = """    release {
                   storeFile file(System.getenv("CM_KEYSTORE_PATH"))
                   storePassword System.getenv("CM_KEYSTORE_PASSWORD")
                   keyAlias System.getenv("CM_KEY_ALIAS")
                   keyPassword System.getenv("CM_KEY_PASSWORD")
-              }
-          """
+              }"""
 
-          if not signing:
-              build_types = get_block(text, "buildTypes", android[1])
-
-              if not build_types:
-                  raise SystemExit("ERROR: buildTypes not found")
-
-              text = (
-                  text[:build_types[0]]
-                  + "    signingConfigs {\\n"
-                  + release_signing
-                  + "\\n    }\\n"
-                  + text[build_types[0]:]
-              )
-          else:
-              release = get_block(text, "release", signing[1])
-
-              if release:
-                  text = (
-                      text[:release[0]]
-                      + release_signing
-                      + text[release[2] + 1:]
-                  )
+          android = block(text, "android")
+          signing = block(text, "signingConfigs", android[1])
+          if signing:
+              release_cfg = block(text, "release", signing[1])
+              if release_cfg:
+                  text = text[:release_cfg[0]] + release_signing + text[release_cfg[2] + 1:]
               else:
-                  text = (
-                      text[:signing[2]]
-                      + "\\n" + release_signing + "\\n"
-                      + text[signing[2]:]
-                  )
+                  text = text[:signing[2]] + "\\n" + release_signing + "\\n    " + text[signing[2]:]
+          else:
+              text = text[:android[1] + 1] + "\\n    signingConfigs {\\n" + release_signing + "\\n    }\\n" + text[android[1] + 1:]
 
-          android = get_block(text, "android")
-          build_types = get_block(text, "buildTypes", android[1])
-
-          if not build_types:
-              raise SystemExit("ERROR: buildTypes not found")
-
-          release = get_block(text, "release", build_types[1])
-
-          if not release:
-              raise SystemExit("ERROR: release buildType not found")
-
-          release_text = text[release[0]:release[2] + 1]
-
-          if "signingConfig signingConfigs.release" not in release_text:
-              release_text = (
-                  release_text[:-1]
-                  + "\\n            signingConfig signingConfigs.release\\n        }"
-              )
-
-              text = (
-                  text[:release[0]]
-                  + release_text
-                  + text[release[2] + 1:]
-              )
+          android = block(text, "android")
+          build_types = block(text, "buildTypes", android[1])
+          if build_types:
+              release = block(text, "release", build_types[1])
+              if release:
+                  release_text = text[release[0]:release[2] + 1]
+                  if "signingConfig signingConfigs.release" not in release_text:
+                      release_text = release_text[:-1] + "\\n            signingConfig signingConfigs.release\\n        }"
+                      text = text[:release[0]] + release_text + text[release[2] + 1:]
+              else:
+                  text = text[:build_types[2]] + "\\n        release {\\n            signingConfig signingConfigs.release\\n        }\\n    " + text[build_types[2]:]
+          else:
+              android = block(text, "android")
+              text = text[:android[2]] + "\\n    buildTypes {\\n        release {\\n            signingConfig signingConfigs.release\\n        }\\n    }\\n" + text[android[2]:]
 
           app.write_text(text)
-
           print("Minimum SDK: 24")
           print("Version code:", version_code)
           print("Version name: 1.0.2")
