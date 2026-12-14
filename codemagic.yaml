@@ -1,3 +1,4 @@
+
 workflows:
   android-release:
     name: AL MIHANI Android Release
@@ -10,6 +11,7 @@ workflows:
 
       vars:
         PACKAGE_NAME: "com.almihani.app"
+        APP_VERSION: "1.0.2"
 
       node: latest
       java: 21
@@ -17,30 +19,41 @@ workflows:
     scripts:
       - name: Prepare web project
         script: |
-          npm init -y
-          npm install @capacitor/core @capacitor/cli @capacitor/android @capacitor/assets sharp
+          set -euo pipefail
 
-          mkdir -p www
+          npm init -y
+          npm install --save-exact @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/assets sharp
+
+          mkdir -p www assets
+
+          REQUIRED_FILES="
+          index.html
+          manifest.json
+          sw.js
+          vip-ui.js
+          delete-account.html
+          icon-192.png
+          icon-512.png
+          al-mihani-icon.png
+          "
+
+          for file in $REQUIRED_FILES; do
+            if [ ! -f "$file" ]; then
+              echo "ERROR: Missing file: $file"
+              exit 1
+            fi
+          done
+
           cp index.html manifest.json sw.js vip-ui.js delete-account.html icon-192.png icon-512.png www/
 
-          mkdir -p assets
-
-          if [ ! -f "al-mihani-icon.png" ]; then
-            echo "ERROR: al-mihani-icon.png not found"
-            exit 1
-          fi
-
-          node -e "
+          node <<'NODE'
           const sharp = require('sharp');
 
           sharp('al-mihani-icon.png')
             .metadata()
             .then(info => {
-              console.log('Icon format:', info.format);
-              console.log('Icon size:', info.width, 'x', info.height);
-
               if (info.format !== 'png') {
-                throw new Error('Icon is not a real PNG file');
+                throw new Error('App icon must be PNG');
               }
 
               return sharp('al-mihani-icon.png')
@@ -48,61 +61,110 @@ workflows:
                 .png()
                 .toFile('assets/icon.png');
             })
-            .then(() => {
-              console.log('Icon created successfully');
-            })
+            .then(() => console.log('App icon generated'))
             .catch(err => {
-              console.error('ICON ERROR:', err);
+              console.error(err);
               process.exit(1);
             });
-          "
+          NODE
 
       - name: Initialize Capacitor
         script: |
-          npx cap init "المهني" "$PACKAGE_NAME" --web-dir=www
-          npx cap add android
+          set -euo pipefail
+
+          if [ ! -f capacitor.config.json ] && \
+             [ ! -f capacitor.config.ts ] && \
+             [ ! -f capacitor.config.js ]; then
+
+            npx cap init "المهني" "$PACKAGE_NAME" --web-dir=www
+          fi
+
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+
+          npx cap sync android
 
       - name: Generate Android assets
         script: |
+          set -euo pipefail
+
           npx @capacitor/assets generate \
             --android \
             --iconBackgroundColor "#0b1020"
 
+          npx cap sync android
+
       - name: Configure Android version and signing
         script: |
-          python3 - <<'PY'
+          set -euo pipefail
+
+          python3 <<'PY'
           from pathlib import Path
           import re
           import os
 
           path = Path("android/app/build.gradle")
+
+          if not path.exists():
+              raise SystemExit("ERROR: build.gradle not found")
+
           text = path.read_text()
 
-          # رفع رقم الإصدار إلى نطاق جديد حتى يتجاوز إعدادات البناء السابقة
-          build_no = int(os.environ.get("BUILD_NUMBER", "1") or "1")
+          build_no = int(os.environ.get("BUILD_NUMBER", "1"))
           version_code = 2000 + build_no
 
-          text, code_count = re.subn(
-              r'versionCode\\s+\\d+',
+          text, count = re.subn(
+              r'\bversionCode\s+\d+',
               f'versionCode {version_code}',
               text,
               count=1
           )
 
-          text, name_count = re.subn(
-              r'versionName\\s+[\\'"][^\\'"]+[\\'"]',
+          if count != 1:
+              raise SystemExit("ERROR: versionCode not found")
+
+          text, count = re.subn(
+              r'\bversionName\s+["\'][^"\']+["\']',
               'versionName "1.0.2"',
               text,
               count=1
           )
 
-          if code_count != 1:
-              raise SystemExit("Could not set Android versionCode")
-          if name_count != 1:
-              raise SystemExit("Could not set Android versionName")
+          if count != 1:
+              raise SystemExit("ERROR: versionName not found")
 
-          if "signingConfigs {" not in text:
-              signing_block = """
+          def block_bounds(source, name, start=0):
+              match = re.search(
+                  r'\b' + re.escape(name) + r'\s*\{',
+                  source[start:]
+              )
+
+              if not match:
+                  return None
+
+              begin = start + match.start()
+              opening = source.find("{", begin)
+              depth = 0
+
+              for i in range(opening, len(source)):
+                  if source[i] == "{":
+                      depth += 1
+                  elif source[i] == "}":
+                      depth -= 1
+                      if depth == 0:
+                          return begin, opening, i
+
+              raise SystemExit("ERROR: Unclosed block: " + name)
+
+          android = block_bounds(text, "android")
+
+          if not android:
+              raise SystemExit("ERROR: android block not found")
+
+          signing = block_bounds(text, "signingConfigs", android[1])
+
+          signing_code = """
               signingConfigs {
                   release {
                       storeFile file(System.getenv("CM_KEYSTORE_PATH"))
@@ -111,56 +173,95 @@ workflows:
                       keyPassword System.getenv("CM_KEY_PASSWORD")
                   }
               }
-              """
-              text = text.replace(
-                  "    buildTypes {",
-                  signing_block + "\\n    buildTypes {",
-                  1
+          """
+
+          if not signing:
+              build_types = block_bounds(text, "buildTypes", android[1])
+
+              if not build_types:
+                  raise SystemExit("ERROR: buildTypes not found")
+
+              text = (
+                  text[:build_types[0]]
+                  + signing_code + "\n"
+                  + text[build_types[0]:]
               )
 
-          build_types = text.find("buildTypes {")
-          if build_types == -1:
-              raise SystemExit("buildTypes block not found")
-
-          release = text.find("release {", build_types)
-          if release == -1:
-              raise SystemExit("release buildType not found")
-
-          opening = text.find("{", release)
-          depth = 0
-          end = None
-
-          for i in range(opening, len(text)):
-              if text[i] == "{":
-                  depth += 1
-              elif text[i] == "}":
-                  depth -= 1
-                  if depth == 0:
-                      end = i + 1
-                      break
-
-          if end is None:
-              raise SystemExit("Could not parse release block")
-
-          release_block = text[release:end]
-          if "signingConfig signingConfigs.release" not in release_block:
-              release_block = (
-                  release_block[:-1]
-                  + "\\n            signingConfig signingConfigs.release\\n        }"
+          else:
+              release_signing = block_bounds(
+                  text, "release", signing[1]
               )
-              text = text[:release] + release_block + text[end:]
+
+              if not release_signing:
+                  text = (
+                      text[:signing[2]]
+                      + """
+                  release {
+                      storeFile file(System.getenv("CM_KEYSTORE_PATH"))
+                      storePassword System.getenv("CM_KEYSTORE_PASSWORD")
+                      keyAlias System.getenv("CM_KEY_ALIAS")
+                      keyPassword System.getenv("CM_KEY_PASSWORD")
+                  }
+                      """
+                      + text[signing[2]:]
+                  )
+
+          android = block_bounds(text, "android")
+          build_types = block_bounds(text, "buildTypes", android[1])
+
+          if not build_types:
+              raise SystemExit("ERROR: buildTypes not found")
+
+          release = block_bounds(text, "release", build_types[1])
+
+          if not release:
+              raise SystemExit("ERROR: release block not found")
+
+          release_text = text[release[0]:release[2] + 1]
+
+          if "signingConfig signingConfigs.release" not in release_text:
+              release_text = (
+                  release_text[:-1]
+                  + "\n            signingConfig signingConfigs.release\n        }"
+              )
+
+              text = (
+                  text[:release[0]]
+                  + release_text
+                  + text[release[2] + 1:]
+              )
 
           path.write_text(text)
-          print(f"Version code set to {version_code}")
-          print("Version name set to 1.0.2")
+
+          print("Version code:", version_code)
+          print("Version name: 1.0.2")
           print("Release signing configured")
           PY
 
+      - name: Verify signing configuration
+        script: |
+          set -euo pipefail
+
+          test -n "${CM_KEYSTORE_PATH:-}"
+          test -f "$CM_KEYSTORE_PATH"
+          test -n "${CM_KEYSTORE_PASSWORD:-}"
+          test -n "${CM_KEY_ALIAS:-}"
+          test -n "${CM_KEY_PASSWORD:-}"
+
+          echo "Signing credentials are available"
+
       - name: Build Android App Bundle
         script: |
+          set -euo pipefail
+
           cd android
           chmod +x gradlew
+
           ./gradlew bundleRelease
+
+          test -f app/build/outputs/bundle/release/app-release.aab
+
+          echo "AAB generated successfully"
 
     artifacts:
       - android/app/build/outputs/bundle/release/*.aab
