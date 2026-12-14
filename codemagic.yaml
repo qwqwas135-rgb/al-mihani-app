@@ -126,6 +126,17 @@ workflows:
           )
           if count != 1:
               raise SystemExit("ERROR: Could not update minSdkVersion in variables.gradle")
+
+          for setting in ("compileSdkVersion", "targetSdkVersion"):
+              vtext, count = re.subn(
+                  r'(?m)(' + setting + r'\\s*=\\s*)\\d+',
+                  r'\\g<1>36',
+                  vtext,
+                  count=1
+              )
+              if count != 1:
+                  raise SystemExit("ERROR: Could not update " + setting + " in variables.gradle")
+
           variables.write_text(vtext)
 
           text = app.read_text()
@@ -182,6 +193,17 @@ workflows:
               if count == 0:
                   brace = section.find("{")
                   section = section[:brace + 1] + "\n        minSdkVersion 24" + section[brace + 1:]
+
+              section, target_count = re.subn(
+                  r'(?m)(^\\s*targetSdkVersion\\s+)(?:rootProject\\.ext\\.targetSdkVersion|\\d+)',
+                  r'\\g<1>36',
+                  section,
+                  count=1
+              )
+              if target_count == 0:
+                  brace = section.find("{")
+                  section = section[:brace + 1] + "\n        targetSdkVersion 36" + section[brace + 1:]
+
               text = text[:default_config[0]] + section + text[default_config[2] + 1:]
           else:
               android = block(text, "android")
@@ -222,6 +244,8 @@ workflows:
 
           app.write_text(text)
           print("Minimum SDK: 24")
+          print("Compile SDK: 36")
+          print("Target SDK: 36")
           print("Version code:", version_code)
           print("Version name: 1.0.2")
           print("Release signing configured")
