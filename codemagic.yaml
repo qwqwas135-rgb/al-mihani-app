@@ -1,6 +1,7 @@
 workflows:
   android-release:
     name: AL MIHANI Android Release
+    instance_type: mac_mini_m2
     max_build_duration: 60
 
     environment:
@@ -82,14 +83,14 @@ workflows:
           version_code = 2000 + build_no
 
           text, code_count = re.subn(
-              r'versionCode\s+\d+',
+              r'versionCode\\s+\\d+',
               f'versionCode {version_code}',
               text,
               count=1
           )
 
           text, name_count = re.subn(
-              r'versionName\s+[\'"][^\'"]+[\'"]',
+              r'versionName\\s+[\\'"][^\\'"]+[\\'"]',
               'versionName "1.0.2"',
               text,
               count=1
@@ -113,7 +114,7 @@ workflows:
               """
               text = text.replace(
                   "    buildTypes {",
-                  signing_block + "\n    buildTypes {",
+                  signing_block + "\\n    buildTypes {",
                   1
               )
 
@@ -145,7 +146,7 @@ workflows:
           if "signingConfig signingConfigs.release" not in release_block:
               release_block = (
                   release_block[:-1]
-                  + "\n            signingConfig signingConfigs.release\n        }"
+                  + "\\n            signingConfig signingConfigs.release\\n        }"
               )
               text = text[:release] + release_block + text[end:]
 
