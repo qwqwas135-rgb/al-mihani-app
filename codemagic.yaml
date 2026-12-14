@@ -196,7 +196,7 @@ workflows:
 
               section, target_count = re.subn(
                   r'(?m)(^\s*targetSdkVersion\s+)(?:rootProject\.ext\.targetSdkVersion|\d+)',
-                  r'\\g<1>36',
+                  r'\g<1>36',
                   section,
                   count=1
               )
