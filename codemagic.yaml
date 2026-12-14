@@ -129,8 +129,8 @@ workflows:
 
           for setting in ("compileSdkVersion", "targetSdkVersion"):
               vtext, count = re.subn(
-                  r'(?m)(' + setting + r'\\s*=\\s*)\\d+',
-                  r'\\g<1>36',
+                  r'(?m)(' + setting + r'\s*=\s*)\d+',
+                  r'\g<1>36',
                   vtext,
                   count=1
               )
@@ -195,7 +195,7 @@ workflows:
                   section = section[:brace + 1] + "\n        minSdkVersion 24" + section[brace + 1:]
 
               section, target_count = re.subn(
-                  r'(?m)(^\\s*targetSdkVersion\\s+)(?:rootProject\\.ext\\.targetSdkVersion|\\d+)',
+                  r'(?m)(^\s*targetSdkVersion\s+)(?:rootProject\.ext\.targetSdkVersion|\d+)',
                   r'\\g<1>36',
                   section,
                   count=1
@@ -207,7 +207,7 @@ workflows:
               text = text[:default_config[0]] + section + text[default_config[2] + 1:]
           else:
               android = block(text, "android")
-              text = text[:android[1] + 1] + "\n    defaultConfig {\n        minSdkVersion 24\n    }\n" + text[android[1] + 1:]
+              text = text[:android[1] + 1] + "\n    defaultConfig {\n        minSdkVersion 24\n        targetSdkVersion 36\n    }\n" + text[android[1] + 1:]
 
           release_signing = """    release {
                   storeFile file(System.getenv("CM_KEYSTORE_PATH"))
