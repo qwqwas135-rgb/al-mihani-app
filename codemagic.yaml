@@ -12,6 +12,7 @@ workflows:
       vars:
         PACKAGE_NAME: "com.almihani.app"
         APP_VERSION: "2.0.0"
+        APP_VERSION_CODE: "2029"
 
       node: latest
       java: 21
@@ -140,8 +141,7 @@ workflows:
           variables.write_text(vtext)
 
           text = app.read_text()
-          build_no = int(os.environ.get("BUILD_NUMBER", "1") or "1")
-          version_code = max(32, 31 + build_no)
+          version_code = int(os.environ.get("APP_VERSION_CODE", "2029"))
 
           def find_block(source, name, start_at=0):
               found = re.search(r'\b' + re.escape(name) + r'\s*\{', source[start_at:])
@@ -331,7 +331,7 @@ workflows:
           echo "APK BUILD SUCCESSFUL"
           echo "AAB BUILD SUCCESSFUL"
 
-          EXPECTED_VERSION_CODE="$(python3 -c 'import os; n=int(os.environ.get("BUILD_NUMBER", "1") or "1"); print(max(32, 31+n))')"
+          EXPECTED_VERSION_CODE="${APP_VERSION_CODE:-2029}"
           AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort | tail -n 1)"
           test -n "$AAPT"
           ACTUAL_VERSION_CODE="$("$AAPT" dump badging app/build/outputs/apk/release/app-release.apk | sed -n "s/^package:.*versionCode='\\([^']*\\)'.*/\\1/p")"
