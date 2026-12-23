@@ -276,7 +276,7 @@ workflows:
 
           final_config = text[default_final[0]:default_final[2] + 1]
           final_config, final_count = re.subn(
-              r'(?m)(^\\s*versionCode\\s*(?:=\\s*)?)\\d+',
+              r'(?m)(^\s*versionCode\s*(?:=\s*)?)\d+',
               lambda m: m.group(1) + str(version_code),
               final_config,
               count=1
