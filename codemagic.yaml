@@ -273,7 +273,7 @@ workflows:
           android_check = find_block(final_text, "android")
           default_check = find_block(final_text, "defaultConfig", android_check[1])
           final_section = final_text[default_check[0]:default_check[2] + 1]
-          match = re.search(r"(?m)^\\s*versionCode\\s*(?:=\\s*)?(\\d+)", final_section)
+          match = re.search(r"(?m)^\s*versionCode\s*(?:=\s*)?(\d+)", final_section)
           if not match or int(match.group(1)) != version_code:
               raise SystemExit("ERROR: Final Gradle versionCode is not " + str(version_code))
           print("Verified Gradle versionCode:", match.group(1))
@@ -312,6 +312,15 @@ workflows:
 
           echo "APK BUILD SUCCESSFUL"
           echo "AAB BUILD SUCCESSFUL"
+
+          EXPECTED_VERSION_CODE="$(python3 -c 'import os; n=int(os.environ.get("BUILD_NUMBER", "1") or "1"); print(max(21, 20+n))')"
+          AAPT="$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort | tail -n 1)"
+          test -n "$AAPT"
+          ACTUAL_VERSION_CODE="$("$AAPT" dump badging app/build/outputs/apk/release/app-release.apk | sed -n "s/^package:.*versionCode='\\([^']*\\)'.*/\\1/p")"
+          echo "Expected versionCode: $EXPECTED_VERSION_CODE"
+          echo "Built APK versionCode: $ACTUAL_VERSION_CODE"
+          test "$ACTUAL_VERSION_CODE" = "$EXPECTED_VERSION_CODE"
+          echo "RELEASE VERSION CODE VERIFIED"
 
     artifacts:
       - android/app/build/outputs/apk/release/*.apk
