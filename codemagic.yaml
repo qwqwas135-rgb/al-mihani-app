@@ -244,7 +244,7 @@ workflows:
 
           app.write_text(text)
           final_text = app.read_text()
-          match = re.search(r"(?m)\\bversionCode\\s*(?:=\\s*)?(\\d+)", final_text)
+          match = re.search(r"(?m)\bversionCode\s*(?:=\s*)?(\d+)", final_text)
           if not match or int(match.group(1)) != version_code:
               raise SystemExit("ERROR: Final Gradle versionCode is not " + str(version_code))
           print("Verified Gradle versionCode:", match.group(1))
