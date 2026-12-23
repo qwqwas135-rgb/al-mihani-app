@@ -244,7 +244,10 @@ workflows:
 
           app.write_text(text)
           final_text = app.read_text()
-          match = re.search(r"(?m)\bversionCode\s*(?:=\s*)?(\d+)", final_text)
+          android_check = find_block(final_text, "android")
+          default_check = find_block(final_text, "defaultConfig", android_check[1])
+          final_section = final_text[default_check[0]:default_check[2] + 1]
+          match = re.search(r"(?m)^\\s*versionCode\\s*(?:=\\s*)?(\\d+)", final_section)
           if not match or int(match.group(1)) != version_code:
               raise SystemExit("ERROR: Final Gradle versionCode is not " + str(version_code))
           print("Verified Gradle versionCode:", match.group(1))
@@ -276,7 +279,7 @@ workflows:
 
           chmod +x gradlew
 
-          ./gradlew assembleRelease bundleRelease
+          ./gradlew clean assembleRelease bundleRelease
 
           test -f app/build/outputs/apk/release/app-release.apk
           test -f app/build/outputs/bundle/release/app-release.aab
