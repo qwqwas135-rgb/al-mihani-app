@@ -145,7 +145,7 @@ workflows:
 
           text, count = re.subn(
               r'\bversionCode\s+\d+',
-              f'versionCode {version_code}',
+              lambda m: m.group(1) + str(version_code),
               text,
               count=1
           )
@@ -243,6 +243,11 @@ workflows:
               text = text[:android[2]] + "\n    buildTypes {\n        release {\n            signingConfig signingConfigs.release\n        }\n    }\n" + text[android[2]:]
 
           app.write_text(text)
+          final_text = app.read_text()
+          match = re.search(r"(?m)\\bversionCode\\s*(?:=\\s*)?(\\d+)", final_text)
+          if not match or int(match.group(1)) != version_code:
+              raise SystemExit("ERROR: Final Gradle versionCode is not " + str(version_code))
+          print("Verified Gradle versionCode:", match.group(1))
           print("Minimum SDK: 24")
           print("Compile SDK: 36")
           print("Target SDK: 36")
