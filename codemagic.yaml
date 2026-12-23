@@ -268,6 +268,24 @@ workflows:
               android = block(text, "android")
               text = text[:android[2]] + "\n    buildTypes {\n        release {\n            signingConfig signingConfigs.release\n        }\n    }\n" + text[android[2]:]
 
+          # Apply the Play Store version code as the final Gradle edit.
+          android_final = find_block(text, "android")
+          default_final = find_block(text, "defaultConfig", android_final[1])
+          if not android_final or not default_final:
+              raise SystemExit("ERROR: Could not locate final android/defaultConfig block")
+
+          final_config = text[default_final[0]:default_final[2] + 1]
+          final_config, final_count = re.subn(
+              r'(?m)(^\\s*versionCode\\s*(?:=\\s*)?)\\d+',
+              lambda m: m.group(1) + str(version_code),
+              final_config,
+              count=1
+          )
+          if final_count == 0:
+              brace = final_config.find("{")
+              final_config = final_config[:brace + 1] + f"\\n        versionCode {version_code}" + final_config[brace + 1:]
+          text = text[:default_final[0]] + final_config + text[default_final[2] + 1:]
+
           app.write_text(text)
           final_text = app.read_text()
           android_check = find_block(final_text, "android")
