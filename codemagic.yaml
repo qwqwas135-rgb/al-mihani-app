@@ -141,7 +141,7 @@ workflows:
 
           text = app.read_text()
           build_no = int(os.environ.get("BUILD_NUMBER", "1") or "1")
-          version_code = max(2030, 2029 + build_no)
+          version_code = max(2, 1 + build_no)
 
           text, count = re.subn(
               r'\bversionCode\s+\d+',
