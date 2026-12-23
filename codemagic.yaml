@@ -144,7 +144,7 @@ workflows:
           version_code = max(21, 20 + build_no)
 
           text, count = re.subn(
-              r'\bversionCode\s+\d+',
+              r'(?m)(\bversionCode\s*(?:=\s*)?)\d+',
               lambda m: m.group(1) + str(version_code),
               text,
               count=1
