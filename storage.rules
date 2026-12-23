@@ -2,17 +2,12 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
 
+    // Upload stays disabled until the administrator UID is inserted here (Spark plan; no Cloud Functions claim sync).
     match /malaazim/{uid}/{fileName} {
       allow read: if request.auth != null;
-      allow create, update: if request.auth != null
+      allow create, update, delete: if request.auth != null
         && request.auth.uid == uid
-        && request.auth.token.admin == true
-        && request.resource != null
-        && request.resource.size < 30 * 1024 * 1024
-        && request.resource.contentType == 'application/pdf';
-      allow delete: if request.auth != null
-        && request.auth.uid == uid
-        && request.auth.token.admin == true;
+        && request.auth.uid == 'ADMIN_UID_REQUIRED';
     }
 
     match /videos/{uid}/{fileName} {
