@@ -257,7 +257,6 @@ body.vip-active .btn:not(.danger){background:linear-gradient(145deg,#e6c15c,#a77
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-database-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-storage-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-functions-compat.js"></script>
 <script>
 const firebaseConfig = {
   apiKey: "AIzaSyCB_kJ1LC07rJSNbVcedf8EoImX8Oer_KI",
@@ -715,11 +714,6 @@ function init(){
    const adminSnap=await database.ref('admins/'+user.uid).once('value');
    if(adminSnap.val()===true){
     isAdmin=true;currentAdminUid=user.uid;
-    try{
-      const sync=firebase.app().functions('europe-west1').httpsCallable('syncAdminClaim');
-      await sync({});
-      await auth.currentUser.getIdToken(true);
-    }catch(claimError){console.warn('تعذر مزامنة صلاحية رفع ملفات PDF:',claimError);}
 
     const panel=document.getElementById('adminPanel');if(panel)panel.classList.remove('hidden');
     database.ref('students').off();
